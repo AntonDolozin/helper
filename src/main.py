@@ -231,6 +231,8 @@ def initialize_subscribers_database():
         """)
 
 
+
+d
 def send_question(session_id):
     with get_connection() as conn:
         session = conn.execute("""
@@ -243,15 +245,29 @@ def send_question(session_id):
             return
         user_id, chat_id, position = session
         question = conn.execute("""SELECT q.id, q.question, q.points FROM session_questions sq JOIN questions q on q.id = sq.question_id WHERE sq.session_id =? AND sq.position = ?""", (session_id, position)).fetchone()
+        total = conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM session_questions
+            WHERE session_id = ?
+            """,
+            (session_id,)
+        ).fetchone()[0]
 
         if question is None:
             finish_quiz(session_id)
             return
 
-        question_id, question_test, points = question
+        question_id, question_text, points = question
 
         options = conn.execute("""SELECT id, option_text FROM options WHERE question_id =? ORDER BY id""", (question_id, )).fetchall()
-        markup =
+        markup =types.InlineKeyboardMarkup(row_width=1)
+        for option_id, option_text in options:
+            markup.add(types.InlineKeyboardButton(text=option_text, callback_data=f"qa:{session_id}:{option_id}"))
+        bot.send_message(chat_id, f"<b> Question {position+1}/{total}</b>\n\n",f"{question_text}\n\n", f"<i>Points available: {points}</i>",
+        reply_markup=markup )
+
+
 
 def start_quiz(message):
     if message.chat.type != "private":
