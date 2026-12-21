@@ -2,6 +2,7 @@
 import telebot
 from telebot import types
 
+from src.estimator import PasswordStrengthEstimator
 from src.generator import Generator
 from src.identity import BOT_TOKEN
 
@@ -58,7 +59,7 @@ def handle_password(message):
         bot.reply_to(
             message,
             "Usage: /password [length]\n"
-            "Example: /password 32"
+            "Example: /password 40"
         )
         return
 
@@ -71,6 +72,10 @@ def handle_password(message):
             bot.reply_to(message, f'Maximum length is {Generator.MAX_LENGTH}.')
             return
         password = Generator.generate(length=length)
+        result = PasswordStrengthEstimator.estimate(password)
+
+        feedback = "\n".join(f"• {item}" for item in result["feedback"])
+
 
     except ValueError as error:
         bot.reply_to(message, str(error))
@@ -79,7 +84,11 @@ def handle_password(message):
     bot.send_message(
         message.chat.id,
         f"Your generated password:\n"
-        f"<code>{password}</code>",
+        f"<code>{password}</code>\n\n"
+        f"<b>Password strength:</b> {result['strength']}\n"
+        f"<b>Score:</b> {result['score']}/100\n"
+        f"<b>Length:</b> {result['length']}\n\n"
+        f"<b>Analysis:</b>\n{feedback}",
         parse_mode="HTML"
     )
 
