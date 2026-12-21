@@ -36,8 +36,12 @@ class PasswordStrengthEstimator:
 
         length = len(password)
 
-        # 1. Length evaluation
-        if length >= 20:
+
+        if length >= 60:
+            score += 60
+        elif length >= 40:
+            score += 55
+        elif length >= 20:
             score += 40
         elif length >= 16:
             score += 35
