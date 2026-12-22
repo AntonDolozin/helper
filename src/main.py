@@ -5,7 +5,7 @@ from telebot import types
 import sqlite3
 from apscheduler.schedulers.background import BackgroundScheduler
 
-from src.config import ADMIN_ID, ADMIN_IDS
+from src.config import  ADMIN_IDS
 from src.estimator import PasswordStrengthEstimator
 from src.generator import Generator
 from src.identity import BOT_TOKEN
@@ -32,11 +32,29 @@ def admin_only(handler):
 
 
 def create_admin_keyboard():
-    markup = types.InlineKeyboardMarkup(row_width=2)
-    markup.add(types.InlineKeyboardButton( "➕ Add quiz question", callback_data="admin:add_quiz_question"), types.InlineKeyboardButton("➕ Add advice",
-            callback_data="admin:add_advice"))
-    markup.add(types.InlineKeyboardButton("❌ Cancel operation",
-            callback_data="admin:cancel"))
+    markup = types.InlineKeyboardMarkup()
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "Add quiz question",
+            callback_data="admin:add_question"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "Add advice",
+            callback_data="admin:add_advice"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "Cancel",
+            callback_data="admin:cancel"
+        )
+    )
+
     return markup
 
 
@@ -49,18 +67,35 @@ def get_connection():
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
 def populate_advice_database():
-    add_advice("Don't overshare on on social media.")
-    add_advice("Be savvy with passwords. To get an example, use /password.")
-    add_advice("Perform system updates regularly.")
-    add_advice("Perform routine scans for malware.")
-    add_advice("Use two-factor authentication.")
-    add_advice("Stay up-to-date on the latest phishing schemes.")
-    add_advice("Always consider yourself a target.")
-    add_advice("Backup important work.")
-    add_advice("Don't fall prey to scammers.")
-    add_advice("Never use factory-Set passwords.")
-    add_advice("Don't download files from unknown websites.")
-    add_advice("Look for 'HTTPS' in the URL.")
+
+    with sqlite3.connect("advice.sql") as conn:
+
+        existing = conn.execute(
+            "SELECT COUNT(*) FROM advice"
+        ).fetchone()[0]
+
+        if existing:
+            return
+
+        default_advices = [
+            "Don't overshare on social media.",
+            "Be savvy with passwords.",
+            "Perform system updates regularly.",
+            "Perform routine scans for malware.",
+            "Use two-factor authentication.",
+            "Stay up-to-date on phishing schemes.",
+            "Always consider yourself a target.",
+            "Backup important work.",
+            "Don't fall prey to scammers.",
+            "Never use factory-set passwords.",
+            "Don't download files from unknown websites.",
+            "Look for HTTPS in the URL."
+        ]
+
+        conn.executemany(
+            "INSERT INTO advice (content) VALUES (?)",
+            [(advice,) for advice in default_advices]
+        )
 
 
 def send_daily_advice():
@@ -401,6 +436,19 @@ def send_question(session_id):
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("qa:"))
 def handle_quiz_answer(call):
+    if not isinstance(call, types.CallbackQuery):
+        print(f"Unexpected callback argument: {type(call)}")
+        return
+
+    if call.message is None:
+        bot.answer_callback_query(
+            call.id,
+            "The original message is unavailable."
+        )
+        return
+
+    message_id = call.message.message_id
+    chat_id = call.message.chat.id
     try:
         _, session_id, option_id = call.data.split(":")
         session_id = int(session_id)
@@ -499,8 +547,6 @@ def handle_quiz_answer(call):
         )
         return
 
-    # The database transaction has now committed.
-
     bot.answer_callback_query(
         call.id,
         "Correct!" if is_correct else "Incorrect!"
@@ -508,7 +554,7 @@ def handle_quiz_answer(call):
 
     bot.edit_message_reply_markup(
         chat_id=chat_id,
-        message_id=call.message.message_id,
+        message_id=message_id,
         reply_markup=None
     )
 
@@ -863,66 +909,105 @@ def handle_admin(message):
 @bot.callback_query_handler(
     func=lambda call: call.data == "admin:add_question"
 )
-def admin_add_question(call):
+
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "admin:cancel"
+)
+def admin_cancel_callback(call):
     if not is_admin(call.from_user.id):
-        bot.reply_to(call, "Access denied")
+        bot.answer_callback_query(
+            call.id,
+            "Access denied."
+        )
         return
 
-    msg = bot.send_message(
-        call.message.chat.id,
-        "Enter the question:"
+    bot.answer_callback_query(
+        call.id,
+        "Administrator menu cancelled."
     )
 
-    bot.register_next_step_handler(msg, admin_receive_question)
-
+    bot.send_message(
+        call.message.chat.id,
+        "Administrative operation cancelled."
+    )
 
 def admin_receive_question(message):
+
     if not is_admin(message.from_user.id):
         return
 
-    if message.chat.type != "private":
+    if not message.text:
+        msg = bot.reply_to(message, "Please enter a text question.")
+        bot.register_next_step_handler(msg, admin_receive_question)
+        return
+
+    if message.text.strip() == "/cancel":
+        admin_cancel(message)
         return
 
     question = message.text.strip()
 
-    if not question or len(question) >1000:
+    if not question or len(question) > 1000:
         msg = bot.reply_to(
             message,
-            "Invalid question. Enter a question of 1–1000 characters."
+            "Question must contain 1–1000 characters."
         )
         bot.register_next_step_handler(msg, admin_receive_question)
         return
 
-    msg = bot.reply_to(message.chat.id, "Enter the answer options, one per line (2-10) options:")
+    msg = bot.send_message(
+        message.chat.id,
+        "Enter answer options, one per line (2–10 options):"
+    )
 
-    bot.register_next_step_handler(msg, admin_receive_answers, question)
+    bot.register_next_step_handler(
+        msg,
+        admin_receive_answers,
+        question
+    )
 
 
 def admin_receive_answers(message, question):
+
     if not is_admin(message.from_user.id):
         return
 
-    answers  = [answer.strip() for answer in message.text.splitlines() if answer.strip()]
-    if len(answers) <2 or len(answers) > 10:
-        msg = bot.reply_to(
-            message,"You must provide between 2 and 10"
-        )
+    if not message.text:
+        msg = bot.reply_to(message, "Please enter text options.")
         bot.register_next_step_handler(
-            msg,
-            admin_receive_answers,
-            question
+            msg, admin_receive_answers, question
         )
         return
+
+    if message.text.strip() == "/cancel":
+        admin_cancel(message)
+        return
+
+    answers = [
+        answer.strip()
+        for answer in message.text.splitlines()
+        if answer.strip()
+    ]
+
+    if not 2 <= len(answers) <= 10:
+        msg = bot.reply_to(
+            message,
+            "You must provide between 2 and 10 options."
+        )
+        bot.register_next_step_handler(
+            msg, admin_receive_answers, question
+        )
+        return
+
     if len(set(answers)) != len(answers):
         msg = bot.reply_to(
             message,
             "Duplicate answers are not allowed. Try again."
         )
-
         bot.register_next_step_handler(
-            msg,
-            admin_receive_answers,
-            question
+            msg, admin_receive_answers, question
         )
         return
 
@@ -938,9 +1023,21 @@ def admin_receive_answers(message, question):
         answers
     )
 
-def admin_receive_correct_index(message, question, answers, correct_index):
+
+def admin_receive_correct_index(message, question, answers):
 
     if not is_admin(message.from_user.id):
+        return
+
+    if not message.text:
+        msg = bot.reply_to(message, "Please enter a number.")
+        bot.register_next_step_handler(
+            msg, admin_receive_correct_index, question, answers
+        )
+        return
+
+    if message.text.strip() == "/cancel":
+        admin_cancel(message)
         return
 
     try:
@@ -978,7 +1075,20 @@ def admin_receive_correct_index(message, question, answers, correct_index):
 
 
 def admin_receive_points(message, question, answers, correct_index):
+
     if not is_admin(message.from_user.id):
+        return
+
+    if not message.text:
+        msg = bot.reply_to(message, "Please enter a number.")
+        bot.register_next_step_handler(
+            msg, admin_receive_points,
+            question, answers, correct_index
+        )
+        return
+
+    if message.text.strip() == "/cancel":
+        admin_cancel(message)
         return
 
     try:
@@ -986,13 +1096,6 @@ def admin_receive_points(message, question, answers, correct_index):
 
         if not 1 <= points <= 100:
             raise ValueError
-
-        add_question(
-            question=question,
-            answers=answers,
-            correct_index=correct_index,
-            points=points
-        )
 
     except ValueError:
         msg = bot.reply_to(
@@ -1009,17 +1112,113 @@ def admin_receive_points(message, question, answers, correct_index):
         )
         return
 
+    try:
+        add_question(
+            question=question,
+            answers=answers,
+            correct_index=correct_index,
+            points=points
+        )
+
     except sqlite3.Error as error:
         print(f"Database error: {error}")
-        bot.reply_to(
-            message,
-            "Failed to save the question."
-        )
+        bot.reply_to(message, "Failed to save the question.")
         return
 
     bot.send_message(
         message.chat.id,
         "✅ Question successfully added!"
+    )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "admin:add_advice"
+)
+def admin_add_advice(call):
+
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id, "Access denied.")
+        return
+
+    bot.answer_callback_query(call.id)
+
+    msg = bot.send_message(
+        call.message.chat.id,
+        "Enter the cybersecurity advice you want to add:"
+    )
+
+    bot.register_next_step_handler(msg, admin_receive_advice)
+
+def admin_receive_advice(message):
+
+    if not is_admin(message.from_user.id):
+        return
+    if message.text.strip() == "/cancel":
+        admin_cancel(message)
+        return
+
+    if message.chat.type != "private":
+        return
+
+    content = message.text.strip()
+
+    if not content or len(content) > 2000:
+        msg = bot.reply_to(
+            message,
+            "Advice must contain between 1 and 2000 characters."
+        )
+
+        bot.register_next_step_handler(msg, admin_receive_advice)
+        return
+
+    try:
+        add_advice(content)
+
+    except sqlite3.Error as error:
+        print(f"Database error: {error}")
+
+        bot.reply_to(
+            message,
+            "Failed to save the advice."
+        )
+        return
+
+    bot.reply_to(
+        message,
+        "✅ Advice successfully added to the database!"
+    )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "admin:cancel"
+)
+def admin_cancel_callback(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id, "Access denied.")
+        return
+
+    bot.clear_step_handler_by_chat_id(
+        call.message.chat.id
+    )
+
+    bot.answer_callback_query(
+        call.id,
+        "Operation cancelled."
+    )
+
+    bot.send_message(
+        call.message.chat.id,
+        "Administrative operation cancelled."
+    )
+@bot.message_handler(commands=['cancel'])
+def admin_cancel(message):
+
+    if not is_admin(message.from_user.id):
+        return
+
+    bot.send_message(
+        message.chat.id,
+        "Administrative operation cancelled."
     )
 
 
