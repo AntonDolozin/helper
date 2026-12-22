@@ -308,9 +308,7 @@ def send_question(session_id):
             (session_id,)
         ).fetchone()[0]
 
-        if question is None:
-            finish_quiz(session_id)
-            return
+
 
         question_id, question_text, points = question
 
@@ -320,6 +318,58 @@ def send_question(session_id):
             markup.add(types.InlineKeyboardButton(text=option_text, callback_data=f"qa:{session_id}:{option_id}"))
         bot.send_message(chat_id, f"<b> Question {position+1}/{total}</b>\n\n",f"{question_text}\n\n", f"<i>Points available: {points}</i>",
         reply_markup=markup )
+    question_finished = question is None
+    if question_finished:
+        finish_quiz(session_id)
+        return
+
+
+
+@bot.message_handler(commands=['results'])
+def handle_results(message):
+
+    user_id = message.from_user.id
+
+    with get_connection() as conn:
+
+        results = conn.execute(
+            """
+            SELECT score, max_score,
+                   correct_answers, total_questions,
+                   completed_at
+            FROM quiz_results
+            WHERE user_id = ?
+            ORDER BY completed_at DESC
+            LIMIT 10
+            """,
+            (user_id,)
+        ).fetchall()
+
+    if not results:
+        bot.reply_to(
+            message,
+            "You haven't completed any quizzes yet."
+        )
+        return
+
+    response = "<b>Your quiz history</b>\n\n"
+
+    for index, result in enumerate(results, start=1):
+
+        score, maximum, correct, total, completed = result
+
+        response += (
+            f"<b>Attempt {index}</b>\n"
+            f"Score: {score}/{maximum}\n"
+            f"Correct answers: {correct}/{total}\n"
+            f"Date: {completed}\n\n"
+        )
+
+    bot.send_message(
+        message.chat.id,
+        response,
+        parse_mode="HTML"
+    )
 
 
 @bot.callback_query_handler(func=lambda call: call.data.startswith("qa"))
@@ -350,7 +400,7 @@ def handle_quiz_answer(call):
             bot.answer_callback_query(call.id, "This quiz is no longer active")
             return
 
-        user_id, chat_id, score = session
+        user_id, chat_id, position= session
 
         if call.from_user.id != user_id:
             bot.answer_callback_query(call.id,
@@ -376,6 +426,66 @@ def handle_quiz_answer(call):
             return
 
         question_id, points = question
+        option = conn.execute(
+            """
+            SELECT is_correct
+            FROM options
+            WHERE id = ?
+              AND question_id = ?
+            """,
+            (option_id, question_id)
+        ).fetchone()
+
+        if option is None:
+            bot.answer_callback_query(
+                call.id,
+                "Invalid option."
+            )
+            return
+        is_correct = bool(option[0])
+        awarded = points if is_correct else 0
+        conn.execute(
+            """
+            INSERT INTO quiz_answers
+            (session_id, question_id, option_id,
+             is_correct, points_awarded)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                question_id,
+                option_id,
+                int(is_correct),
+                awarded
+            )
+        )
+        conn.execute(
+            """
+            UPDATE quiz_sessions
+            SET score            = score + ?,
+                current_position = current_position + 1
+            WHERE id = ?
+            """,
+            (awarded, session_id)
+        )
+
+        bot.answer_callback_query(
+            call.id,
+            "Correct!" if is_correct else "Incorrect!"
+        )
+        bot.edit_message_reply_markup(
+            chat_id=chat_id,
+            message_id=call.message.message_id,
+            reply_markup=None
+        )
+
+        if is_correct:
+            bot.send_message(chat_id, f"✅ Correct! +{awarded} points.")
+        else:
+            bot.send_message(chat_id, "❌ Incorrect. +0 points.")
+
+        send_question(session_id)
+
 
 
 def start_quiz(message):
@@ -457,8 +567,12 @@ def handle_help(message):
 
 @bot.message_handler(commands =['quiz'])
 def handle_quiz(message):
-    pass
+    start_quiz(message)
 
+
+@bot.message_handler(func=lambda message: message.text == "Quiz")
+def handle_quiz_button(message):
+    start_quiz(message)
 
 @bot.message_handler(commands = ['advice'])
 def handle_advice(message):
@@ -543,6 +657,8 @@ def handle_password(message):
 scheduler = BackgroundScheduler(timezone ="Europe/Kyiv")
 initialize_subscribers_database()
 initialize_advice_database()
+initialize_quiz_database()
+populate_quiz_database()
 scheduler.add_job(send_daily_advice, trigger ="cron", hour = 12, minute = 0, replace_existing=True)
 populate_advice_database()
 scheduler.start()
