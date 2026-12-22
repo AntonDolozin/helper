@@ -154,7 +154,7 @@ def add_question(question, answers, correct_index, points=1):
         question_id = cursor.lastrowid
         for index, answer in enumerate(answers):
             conn.execute("""INSERT INTO options (question_id, option_text, is_correct) VALUES (?, ?, ?)""", (question_id, answer, int(index ==correct_index)))
-def populate_quiz_databse():
+def populate_quiz_database():
     with get_connection() as conn:
         existing = conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
         if existing:
@@ -232,7 +232,61 @@ def initialize_subscribers_database():
 
 
 
-d
+def finish_quiz(session_id):
+    with get_connection() as conn:
+        session = conn.execute("""
+                               SELECT user_id, chat_id, current_position
+                               FROM quiz_sessions
+                               WHERE id = ?
+                                 AND status = 'active'
+                               """,
+                               (session_id,)).fetchone()
+        if session is None:
+            return
+
+        user_id, chat_id, score = session
+
+        statistics = conn.execute("""SELECT COUNT(*), SUM(CASE WHEN is_correct=1 THEN 1 ELSE 0 END) FROM quiz_answers WHERE session_id =?""", (session_id,)).fetchone()
+        correct_answers = statistics[1] or 0
+        total_questions = conn.execute("""SELECT COUNT(*) FROM session_questions WHERE session_id = ?""", (session_id,)).fetchone()[0]
+
+        max_score = conn.execute(
+            """
+            SELECT SUM(q.points)
+            FROM session_questions sq
+            JOIN questions q ON q.id = sq.question_id
+            WHERE sq.session_id = ?
+            """,
+            (session_id,)
+        ).fetchone()[0] or 0
+        conn.execute("""INSERT INTO quiz_results (session_id, user_id, score, max_score, correct_answers, total_questions) VALUES(?, ?, ?, ?, ?, ?)""", (session_id, user_id, score, max_score, correct_answers, total_questions))
+
+        conn.execute(
+            """
+            UPDATE quiz_sessions
+            SET status = 'completed'
+            WHERE id = ?
+            """,
+            (session_id,)
+        )
+
+        percentage = (
+            round(score / max_score * 100)
+            if max_score else 0
+        )
+
+        bot.send_message(
+            chat_id,
+            f"🏁 <b>Quiz completed!</b>\n\n"
+            f"Correct answers: {correct_answers}/{total_questions}\n"
+            f"Points: {score}/{max_score}\n"
+            f"Result: {percentage}%\n\n"
+            f"Thank you for participating!",
+            parse_mode="HTML"
+        )
+
+
+
 def send_question(session_id):
     with get_connection() as conn:
         session = conn.execute("""
@@ -240,7 +294,7 @@ def send_question(session_id):
             FROM quiz_sessions
             WHERE id = ? AND status = 'active'
             """,
-            (session_id,))
+            (session_id,)).fetchone()
         if session is None:
             return
         user_id, chat_id, position = session
