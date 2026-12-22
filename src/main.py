@@ -5,13 +5,44 @@ from telebot import types
 import sqlite3
 from apscheduler.schedulers.background import BackgroundScheduler
 
-
-
-
-
+from src.config import ADMIN_ID, ADMIN_IDS
 from src.estimator import PasswordStrengthEstimator
 from src.generator import Generator
 from src.identity import BOT_TOKEN
+from functools import wraps
+
+
+
+
+def is_admin(user_id):
+    return user_id in ADMIN_IDS
+
+
+def admin_only(handler):
+    @wraps(handler)
+    def wrapper(message, *args, **kwargs):
+        if not is_admin(message.from_user.id):
+            bot.reply_to(message, "You are not authorized to use this command.")
+            return
+        return handler(message, *args, **kwargs)
+    return wrapper
+
+
+
+
+
+def create_admin_keyboard():
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(types.InlineKeyboardButton( "➕ Add quiz question", callback_data="admin:add_quiz_question"), types.InlineKeyboardButton("➕ Add advice",
+            callback_data="admin:add_advice"))
+    markup.add(types.InlineKeyboardButton("❌ Cancel operation",
+            callback_data="admin:cancel"))
+    return markup
+
+
+
+
+
 
 def get_connection():
     conn = sqlite3.connect("identifier.sqlite")
@@ -807,6 +838,188 @@ def handle_password(message):
         f"Your generated password:\n\n"
         f"<code>{password}</code>\n",
         parse_mode="HTML"
+    )
+
+
+@bot.message_handler(commands = ['admin'])
+def handle_admin(message):
+    if message.chat.type != "private":
+        bot.reply_to(
+            message,
+            "Administrative operations are only available in private chats."
+        )
+        return
+    if not is_admin(message.from_user.id):
+        bot.reply_to(message, "Access denied")
+        return
+
+    bot.send_message(message.chat.id,
+        "<b>Administrator panel</b>\n\n"
+        "Select an operation:",
+        reply_markup=create_admin_keyboard(),
+        parse_mode="HTML")
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "admin:add_question"
+)
+def admin_add_question(call):
+    if not is_admin(call.from_user.id):
+        bot.reply_to(call, "Access denied")
+        return
+
+    msg = bot.send_message(
+        call.message.chat.id,
+        "Enter the question:"
+    )
+
+    bot.register_next_step_handler(msg, admin_receive_question)
+
+
+def admin_receive_question(message):
+    if not is_admin(message.from_user.id):
+        return
+
+    if message.chat.type != "private":
+        return
+
+    question = message.text.strip()
+
+    if not question or len(question) >1000:
+        msg = bot.reply_to(
+            message,
+            "Invalid question. Enter a question of 1–1000 characters."
+        )
+        bot.register_next_step_handler(msg, admin_receive_question)
+        return
+
+    msg = bot.reply_to(message.chat.id, "Enter the answer options, one per line (2-10) options:")
+
+    bot.register_next_step_handler(msg, admin_receive_answers, question)
+
+
+def admin_receive_answers(message, question):
+    if not is_admin(message.from_user.id):
+        return
+
+    answers  = [answer.strip() for answer in message.text.splitlines() if answer.strip()]
+    if len(answers) <2 or len(answers) > 10:
+        msg = bot.reply_to(
+            message,"You must provide between 2 and 10"
+        )
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_answers,
+            question
+        )
+        return
+    if len(set(answers)) != len(answers):
+        msg = bot.reply_to(
+            message,
+            "Duplicate answers are not allowed. Try again."
+        )
+
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_answers,
+            question
+        )
+        return
+
+    msg = bot.send_message(
+        message.chat.id,
+        f"Enter the correct answer number (1–{len(answers)}):"
+    )
+
+    bot.register_next_step_handler(
+        msg,
+        admin_receive_correct_index,
+        question,
+        answers
+    )
+
+def admin_receive_correct_index(message, question, answers, correct_index):
+
+    if not is_admin(message.from_user.id):
+        return
+
+    try:
+        correct_index = int(message.text.strip()) - 1
+
+        if not 0 <= correct_index < len(answers):
+            raise ValueError
+
+    except ValueError:
+        msg = bot.reply_to(
+            message,
+            "Invalid answer number. Try again."
+        )
+
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_correct_index,
+            question,
+            answers
+        )
+        return
+
+    msg = bot.send_message(
+        message.chat.id,
+        "Enter the number of points (1–100):"
+    )
+
+    bot.register_next_step_handler(
+        msg,
+        admin_receive_points,
+        question,
+        answers,
+        correct_index
+    )
+
+
+def admin_receive_points(message, question, answers, correct_index):
+    if not is_admin(message.from_user.id):
+        return
+
+    try:
+        points = int(message.text.strip())
+
+        if not 1 <= points <= 100:
+            raise ValueError
+
+        add_question(
+            question=question,
+            answers=answers,
+            correct_index=correct_index,
+            points=points
+        )
+
+    except ValueError:
+        msg = bot.reply_to(
+            message,
+            "Invalid point value. Enter an integer between 1 and 100."
+        )
+
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_points,
+            question,
+            answers,
+            correct_index
+        )
+        return
+
+    except sqlite3.Error as error:
+        print(f"Database error: {error}")
+        bot.reply_to(
+            message,
+            "Failed to save the question."
+        )
+        return
+
+    bot.send_message(
+        message.chat.id,
+        "✅ Question successfully added!"
     )
 
 
