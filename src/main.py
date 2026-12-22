@@ -322,6 +322,61 @@ def send_question(session_id):
         reply_markup=markup )
 
 
+@bot.callback_query_handler(func=lambda call: call.data.startswith("qa"))
+def handle_quiz_answer(call):
+    try:
+        _, session_id, option_id = call.data.split(":")
+        session_id = int(session_id)
+        option_id = int(option_id)
+    except (ValueError, TypeError):
+        bot.answer_callback_query(
+            call.id,
+            "Invalid answer."
+        )
+        return
+
+    with get_connection() as conn:
+
+        session = conn.execute(
+            """
+            SELECT user_id, chat_id, current_position
+            FROM quiz_sessions
+            WHERE id = ?
+              AND status = 'active'
+            """,
+            (session_id,)
+        ).fetchone()
+        if session is None:
+            bot.answer_callback_query(call.id, "This quiz is no longer active")
+            return
+
+        user_id, chat_id, score = session
+
+        if call.from_user.id != user_id:
+            bot.answer_callback_query(call.id,
+                "This quiz belongs to another user.")
+            return
+
+        question = conn.execute(
+            """
+            SELECT q.id, q.points
+            FROM session_questions sq
+                     JOIN questions q ON q.id = sq.question_id
+            WHERE sq.session_id = ?
+              AND sq.position = ?
+            """,
+            (session_id, position)
+        ).fetchone()
+
+        if question is None:
+            bot.answer_callback_query(
+                call.id,
+                "Question not found."
+            )
+            return
+
+        question_id, points = question
+
 
 def start_quiz(message):
     if message.chat.type != "private":
