@@ -1,0 +1,54 @@
+from telebot import types
+
+
+def create_main_menu():
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    markup.add(
+        types.InlineKeyboardButton(
+            "🔐 Passwords",
+            callback_data="menu:passwords"
+        ),
+        types.InlineKeyboardButton(
+            "🧠 Quiz",
+            callback_data="menu:quiz"
+        )
+    )
+
+    markup.add(types.InlineKeyboardButton("🔔 Subscription",
+            callback_data="menu:subscription"), types.InlineKeyboardButton("ℹ️Information", callback_data="menu:information"))
+
+    return markup
+
+
+def create_password_menu():
+    markup = types.InlineKeyboardMarkup()
+    markup.add(types.InlineKeyboardButton("Generate password", callback_data="password:generate"))
+    markup.add(types.InlineKeyboardButton("Check password", callback_data="password:check"))
+    markup.add(types.InlineKeyboardButton( "⬅️ Back", callback_data="menu:main"))
+    return markup
+
+
+def create_quiz_menu():
+    markup = types.InlineKeyboardMarkup()
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "Start quiz",
+            callback_data="quiz:start"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "My results",
+            callback_data="quiz:results"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "⬅️ Back",
+            callback_data="menu:main"
+        )
+    )
+    return markup

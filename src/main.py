@@ -14,6 +14,26 @@ from functools import wraps
 
 
 
+def configure_commands():
+    general_commands = [ types.BotCommand("start", "Start the bot"),
+        types.BotCommand("help", "Show available commands"),
+        types.BotCommand("password", "Generate a password"),
+        types.BotCommand("check", "Check password strength"),
+        types.BotCommand("quiz", "Start cybersecurity quiz"),
+        types.BotCommand("results", "Show quiz results"),
+        types.BotCommand("advice", "Get cybersecurity advice"),
+        types.BotCommand("subscribe", "Subscribe to daily advice")]
+    bot.set_my_commands(general_commands, scope =types.BotCommandScopeDefault())
+
+    admin_commands =[types.BotCommand("admin", "Open administrator panel"),]
+
+    for admin_id in ADMIN_IDS:
+        bot.set_my_commands(admin_commands, scope =types.BotCommandScopeChat(chat_id = admin_id))
+
+
+
+
+
 def is_admin(user_id):
     return user_id in ADMIN_IDS
 
@@ -130,18 +150,7 @@ bot = telebot.TeleBot(BOT_TOKEN)
 
 
 
-commands = [
-    types.BotCommand("start", "Start the bot"),
-    types.BotCommand("password", "Generate a password"),
-    types.BotCommand("help", "Show help"),
-    types.BotCommand("quiz", "Start quiz"),
-    types.BotCommand("advice", "Get daily advice"),
-    types.BotCommand("subscribe", "Subscribe to get daily advice"),
-    types.BotCommand("results", "Show quiz results"),
-    types.BotCommand("check", "Check the password")
-]
-
-bot.set_my_commands(commands)
+configure_commands()
 
 bot.set_chat_menu_button(
     menu_button=types.MenuButtonCommands()
@@ -428,7 +437,6 @@ def send_question(session_id):
         reply_markup=markup,
         parse_mode="HTML"
     )
-
 
 
 
@@ -933,204 +941,6 @@ def admin_cancel_callback(call):
         "Administrative operation cancelled."
     )
 
-def admin_receive_question(message):
-
-    if not is_admin(message.from_user.id):
-        return
-
-    if not message.text:
-        msg = bot.reply_to(message, "Please enter a text question.")
-        bot.register_next_step_handler(msg, admin_receive_question)
-        return
-
-    if message.text.strip() == "/cancel":
-        admin_cancel(message)
-        return
-
-    question = message.text.strip()
-
-    if not question or len(question) > 1000:
-        msg = bot.reply_to(
-            message,
-            "Question must contain 1–1000 characters."
-        )
-        bot.register_next_step_handler(msg, admin_receive_question)
-        return
-
-    msg = bot.send_message(
-        message.chat.id,
-        "Enter answer options, one per line (2–10 options):"
-    )
-
-    bot.register_next_step_handler(
-        msg,
-        admin_receive_answers,
-        question
-    )
-
-
-def admin_receive_answers(message, question):
-
-    if not is_admin(message.from_user.id):
-        return
-
-    if not message.text:
-        msg = bot.reply_to(message, "Please enter text options.")
-        bot.register_next_step_handler(
-            msg, admin_receive_answers, question
-        )
-        return
-
-    if message.text.strip() == "/cancel":
-        admin_cancel(message)
-        return
-
-    answers = [
-        answer.strip()
-        for answer in message.text.splitlines()
-        if answer.strip()
-    ]
-
-    if not 2 <= len(answers) <= 10:
-        msg = bot.reply_to(
-            message,
-            "You must provide between 2 and 10 options."
-        )
-        bot.register_next_step_handler(
-            msg, admin_receive_answers, question
-        )
-        return
-
-    if len(set(answers)) != len(answers):
-        msg = bot.reply_to(
-            message,
-            "Duplicate answers are not allowed. Try again."
-        )
-        bot.register_next_step_handler(
-            msg, admin_receive_answers, question
-        )
-        return
-
-    msg = bot.send_message(
-        message.chat.id,
-        f"Enter the correct answer number (1–{len(answers)}):"
-    )
-
-    bot.register_next_step_handler(
-        msg,
-        admin_receive_correct_index,
-        question,
-        answers
-    )
-
-
-def admin_receive_correct_index(message, question, answers):
-
-    if not is_admin(message.from_user.id):
-        return
-
-    if not message.text:
-        msg = bot.reply_to(message, "Please enter a number.")
-        bot.register_next_step_handler(
-            msg, admin_receive_correct_index, question, answers
-        )
-        return
-
-    if message.text.strip() == "/cancel":
-        admin_cancel(message)
-        return
-
-    try:
-        correct_index = int(message.text.strip()) - 1
-
-        if not 0 <= correct_index < len(answers):
-            raise ValueError
-
-    except ValueError:
-        msg = bot.reply_to(
-            message,
-            "Invalid answer number. Try again."
-        )
-
-        bot.register_next_step_handler(
-            msg,
-            admin_receive_correct_index,
-            question,
-            answers
-        )
-        return
-
-    msg = bot.send_message(
-        message.chat.id,
-        "Enter the number of points (1–100):"
-    )
-
-    bot.register_next_step_handler(
-        msg,
-        admin_receive_points,
-        question,
-        answers,
-        correct_index
-    )
-
-
-def admin_receive_points(message, question, answers, correct_index):
-
-    if not is_admin(message.from_user.id):
-        return
-
-    if not message.text:
-        msg = bot.reply_to(message, "Please enter a number.")
-        bot.register_next_step_handler(
-            msg, admin_receive_points,
-            question, answers, correct_index
-        )
-        return
-
-    if message.text.strip() == "/cancel":
-        admin_cancel(message)
-        return
-
-    try:
-        points = int(message.text.strip())
-
-        if not 1 <= points <= 100:
-            raise ValueError
-
-    except ValueError:
-        msg = bot.reply_to(
-            message,
-            "Invalid point value. Enter an integer between 1 and 100."
-        )
-
-        bot.register_next_step_handler(
-            msg,
-            admin_receive_points,
-            question,
-            answers,
-            correct_index
-        )
-        return
-
-    try:
-        add_question(
-            question=question,
-            answers=answers,
-            correct_index=correct_index,
-            points=points
-        )
-
-    except sqlite3.Error as error:
-        print(f"Database error: {error}")
-        bot.reply_to(message, "Failed to save the question.")
-        return
-
-    bot.send_message(
-        message.chat.id,
-        "✅ Question successfully added!"
-    )
-
-
 @bot.callback_query_handler(
     func=lambda call: call.data == "admin:add_advice"
 )
@@ -1220,6 +1030,8 @@ def admin_cancel(message):
         message.chat.id,
         "Administrative operation cancelled."
     )
+
+
 
 
 scheduler = BackgroundScheduler(timezone ="Europe/Kyiv")
