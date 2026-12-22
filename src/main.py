@@ -690,51 +690,22 @@ def handle_quiz(message):
 
 @bot.message_handler(commands=['results'])
 def handle_results(message):
-
-    user_id = message.from_user.id
-
-    with get_connection() as conn:
-
-        results = conn.execute(
-            """
-            SELECT score, max_score,
-                   correct_answers, total_questions,
-                   completed_at
-            FROM quiz_results
-            WHERE user_id = ?
-            ORDER BY completed_at DESC
-            LIMIT 10
-            """,
-            (user_id,)
-        ).fetchall()
-
-    if not results:
-        bot.reply_to(
-            message,
-            "You haven't completed any quizzes yet."
-        )
-        return
-
-    response = "<b>Your quiz history</b>\n\n"
-
-    for index, result in enumerate(results, start=1):
-
-        score, maximum, correct, total, completed = result
-
-        response += (
-            f"<b>Attempt {index}</b>\n"
-            f"Score: {score}/{maximum}\n"
-            f"Correct answers: {correct}/{total}\n"
-            f"Date: {completed}\n\n"
-        )
-
-    bot.send_message(
+    show_quiz_results(
         message.chat.id,
-        response,
-        parse_mode="HTML"
+        message.from_user.id)
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "quiz:results"
+)
+def handle_quiz_results_callback(call):
+
+    bot.answer_callback_query(call.id)
+
+    show_quiz_results(
+        call.message.chat.id,
+        call.from_user.id
     )
-
-
 
 @bot.message_handler(func=lambda message: message.text == "Quiz")
 def handle_quiz_button(message):
@@ -1183,6 +1154,50 @@ def process_password_check(message):
         f"<b>Score:</b> {result['score']}/100\n"
         f"<b>Length:</b> {result['length']}\n\n"
         f"<b>Analysis:</b>\n{feedback}",
+        parse_mode="HTML"
+    )
+
+
+def show_quiz_results(chat_id, user_id):
+
+    with get_connection() as conn:
+
+        results = conn.execute(
+            """
+            SELECT score, max_score,
+                   correct_answers, total_questions,
+                   completed_at
+            FROM quiz_results
+            WHERE user_id = ?
+            ORDER BY completed_at DESC
+            LIMIT 10
+            """,
+            (user_id,)
+        ).fetchall()
+
+    if not results:
+        bot.send_message(
+            chat_id,
+            "You haven't completed any quizzes yet."
+        )
+        return
+
+    response = "<b>Your quiz history</b>\n\n"
+
+    for index, result in enumerate(results, start=1):
+
+        score, maximum, correct, total, completed = result
+
+        response += (
+            f"<b>Attempt {index}</b>\n"
+            f"Score: {score}/{maximum}\n"
+            f"Correct answers: {correct}/{total}\n"
+            f"Date: {completed}\n\n"
+        )
+
+    bot.send_message(
+        chat_id,
+        response,
         parse_mode="HTML"
     )
 
