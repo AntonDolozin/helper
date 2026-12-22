@@ -11,25 +11,39 @@ from src.generator import Generator
 from src.identity import BOT_TOKEN
 from functools import wraps
 
-
+from src.menu import create_main_menu, create_password_menu, create_quiz_menu, create_subscription_menu, create_main_keyboard
 
 
 def configure_commands():
-    general_commands = [ types.BotCommand("start", "Start the bot"),
+
+
+    general_commands = [
+        types.BotCommand("start", "Start the bot"),
         types.BotCommand("help", "Show available commands"),
         types.BotCommand("password", "Generate a password"),
         types.BotCommand("check", "Check password strength"),
         types.BotCommand("quiz", "Start cybersecurity quiz"),
         types.BotCommand("results", "Show quiz results"),
         types.BotCommand("advice", "Get cybersecurity advice"),
-        types.BotCommand("subscribe", "Subscribe to daily advice")]
-    bot.set_my_commands(general_commands, scope =types.BotCommandScopeDefault())
+        types.BotCommand("subscribe", "Subscribe to daily advice"),
+    ]
 
-    admin_commands =[types.BotCommand("admin", "Open administrator panel"),]
+    bot.set_my_commands(
+        general_commands,
+        scope=types.BotCommandScopeDefault()
+    )
+
+    admin_commands = general_commands + [
+        types.BotCommand("admin", "Open administrator panel"),
+    ]
 
     for admin_id in ADMIN_IDS:
-        bot.set_my_commands(admin_commands, scope =types.BotCommandScopeChat(chat_id = admin_id))
-
+        bot.set_my_commands(
+            admin_commands,
+            scope=types.BotCommandScopeChat(
+                chat_id=admin_id
+            )
+        )
 
 
 
@@ -584,7 +598,7 @@ def handle_quiz_answer(call):
 
 
 
-def start_quiz(message):
+def start_quiz(message, user_id =None):
     if message.chat.type != "private":
         bot.reply_to(
             message,
@@ -592,7 +606,7 @@ def start_quiz(message):
         )
         return
 
-    user_id = message.from_user.id
+    user_id = message.from_user.id or user_id
     chat_id = message.chat.id
 
     with get_connection() as conn:
@@ -646,21 +660,6 @@ def add_advice(content):
 
 
 
-def create_main_keyboard():
-    markup = types.ReplyKeyboardMarkup(
-        resize_keyboard=True,
-        row_width=4
-    )
-
-    markup.add(
-        types.KeyboardButton("Generate password"),
-        types.KeyboardButton("Help"),
-        types.KeyboardButton("Quiz"),
-
-        types.KeyboardButton("Advice")
-    )
-
-    return markup
 
 
 @bot.message_handler(commands=['start'])
@@ -1030,6 +1029,178 @@ def admin_cancel(message):
         message.chat.id,
         "Administrative operation cancelled."
     )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data.startswith("menu:")
+)
+def handle_menu_navigation(call):
+
+    if call.data in ("menu:main", "menu:"):
+        text = (
+            "🔐 <b>Cybersecurity assistant</b>\n\n"
+            "Select a category:"
+        )
+        markup = create_main_menu()
+
+    elif call.data == "menu:passwords":
+        text = (
+            "<b>🔐 Password management</b>\n\n"
+            "Select an operation:"
+        )
+        markup = create_password_menu()
+
+    elif call.data == "menu:quiz":
+        text = (
+            "<b>🧠 Cybersecurity quiz</b>\n\n"
+            "Select an operation:"
+        )
+        markup = create_quiz_menu()
+
+    elif call.data == "menu:subscription":
+        text = (
+            "<b>🔔 Subscription management</b>\n\n"
+            "Select an operation:"
+        )
+        markup = create_subscription_menu()
+
+    elif call.data == "menu:information":
+        text = (
+            "<b>ℹ️ Information</b>\n\n"
+            "This bot provides cybersecurity tools, "
+            "quizzes, and security advice.\n\n"
+            "Use the menu to access its functionality."
+        )
+
+        markup = types.InlineKeyboardMarkup()
+
+        markup.add(
+            types.InlineKeyboardButton(
+                "⬅️ Back",
+                callback_data="menu:main"
+            )
+        )
+
+    else:
+        bot.answer_callback_query(
+            call.id,
+            "Unknown menu."
+        )
+        return
+
+    bot.answer_callback_query(call.id)
+
+    bot.edit_message_text(
+        text,
+        chat_id=call.message.chat.id,
+        message_id=call.message.message_id,
+        reply_markup=markup,
+        parse_mode="HTML"
+    )
+
+
+@bot.callback_query_handler(func=lambda call: call.data == "password:generate")
+def handle_generate_password_callback(call):
+    if call.message.chat.type != "private":
+        bot.answer_callback_query(
+            call.id,
+            "Please use this feature in a private conversation."
+        )
+        return
+
+    password = Generator.generate(length=20)
+
+    bot.answer_callback_query(
+        call.id,
+        "Password generated!"
+    )
+
+    bot.send_message(
+        call.message.chat.id,
+        f"Your generated password:\n\n"
+        f"<code>{password}</code>",
+        parse_mode="HTML"
+    )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "password:check"
+)
+def handle_check_password_callback(call):
+
+    bot.answer_callback_query(call.id)
+
+    msg = bot.send_message(
+        call.message.chat.id,
+        "Enter the password you want to evaluate:"
+    )
+
+    bot.register_next_step_handler(
+        msg,
+        process_password_check
+    )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "quiz:start"
+)
+def handle_quiz_start_callback(call):
+
+    bot.answer_callback_query(call.id)
+
+    start_quiz(
+        call.message,
+        user_id=call.from_user.id
+    )
+
+
+
+
+def process_password_check(message):
+
+    password = message.text.strip()
+
+    if not password:
+        bot.reply_to(
+            message,
+            "Please provide a non-empty password."
+        )
+        return
+
+    result = PasswordStrengthEstimator.estimate(password)
+
+    feedback = "\n".join(
+        f"• {item}"
+        for item in result["feedback"]
+    )
+
+    import html
+
+    bot.send_message(
+        message.chat.id,
+        f"<code>{html.escape(password)}</code>\n\n"
+        f"<b>Password strength:</b> {result['strength']}\n"
+        f"<b>Score:</b> {result['score']}/100\n"
+        f"<b>Length:</b> {result['length']}\n\n"
+        f"<b>Analysis:</b>\n{feedback}",
+        parse_mode="HTML"
+    )
+
+
+
+
+
+@bot.message_handler(commands=['menu'])
+def handle_menu(message):
+    bot.send_message(
+        message.chat.id,
+        "<b>Cybersecurity assistant</b>\n\n"
+        "Select a category:",
+        reply_markup=create_main_menu(),
+        parse_mode="HTML"
+    )
+
+
 
 
 

@@ -52,3 +52,46 @@ def create_quiz_menu():
         )
     )
     return markup
+
+def create_subscription_menu():
+
+    markup = types.InlineKeyboardMarkup()
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "Subscribe",
+            callback_data="subscription:add"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "Unsubscribe",
+            callback_data="subscription:remove"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "⬅️ Back",
+            callback_data="menu:main"
+        )
+    )
+
+    return markup
+
+
+def create_main_keyboard():
+    markup = types.ReplyKeyboardMarkup(
+        resize_keyboard=True,
+        row_width=2
+    )
+
+    markup.add(
+        types.KeyboardButton("🔐 Passwords"),
+        types.KeyboardButton("🧠 Quiz"),
+        types.KeyboardButton("🔔 Subscription"),
+        types.KeyboardButton("ℹ️ Information")
+    )
+
+    return markup
