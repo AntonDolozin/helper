@@ -12,6 +12,7 @@ from src.identity import BOT_TOKEN
 from functools import wraps
 
 from src.menu import create_main_menu, create_password_menu, create_quiz_menu, create_subscription_menu, create_main_keyboard
+from src.notifications import send_notifications, NOTIFICATIONS
 
 
 def configure_commands():
@@ -365,16 +366,27 @@ WHERE id = ?
             round(score / max_score * 100)
             if max_score else 0
         )
+        if percentage >= 80:
+            image = NOTIFICATIONS['quiz_success']
+            title = "Excellent performance!"
+        elif percentage >= 50:
+            image = NOTIFICATIONS['quiz_average']
+            title = "Good effort!"
+        else:
+            image = NOTIFICATIONS['quiz_failure']
+            title = "More practice needed!"
 
-        bot.send_message(
-            chat_id,
-            f"🏁 <b>Quiz completed!</b>\n\n"
-            f"Correct answers: {correct_answers}/{total_questions}\n"
-            f"Points: {score}/{max_score}\n"
-            f"Result: {percentage}%\n\n"
-            f"Thank you for participating!",
-            parse_mode="HTML"
-        )
+    send_notifications(
+        bot,
+        chat_id,
+        image,
+        f"🏁 <b>Quiz completed!</b>\n\n"
+        f"{title}\n\n"
+        f"Correct answers: {correct_answers}/{total_questions}\n"
+        f"Points: {score}/{max_score}\n"
+        f"Result: {percentage}%\n\n"
+        f"Thank you for participating!"
+    )
 
 
 
@@ -606,7 +618,8 @@ def start_quiz(message, user_id =None):
         )
         return
 
-    user_id = message.from_user.id or user_id
+    if user_id is None:
+        user_id = message.from_user.id
     chat_id = message.chat.id
 
     with get_connection() as conn:
@@ -640,14 +653,15 @@ def start_quiz(message, user_id =None):
             ]
         )
 
-
-    bot.send_message(
+    send_notifications(
+        bot,
         chat_id,
-        f"🔐 <b>Cybersecurity quiz</b>\n\n"
+    NOTIFICATIONS['quiz_start'],
+        f"🧠 <b>Cybersecurity quiz</b>\n\n"
         f"You have {len(questions)} questions.\n"
-        f"Select the correct answer for each question.",
-        parse_mode="HTML"
+        f"Select the correct answer for each question."
     )
+
 
     send_question(session_id)
 
@@ -671,8 +685,31 @@ def handle_start(message):
         )
 
     welcome_message = f'Hello {message.from_user.first_name}! I am a cybersecurity bot. You may select an action.'
+    send_notifications(bot, message.chat.id, NOTIFICATIONS['welcome'], "Welcome!")
     bot.send_message(message.chat.id, welcome_message, reply_markup=create_main_keyboard())
 
+
+
+@bot.message_handler(commands=['unsubscribe'])
+def handle_unsubscribe(message):
+    if message.chat.type != 'private':
+        bot.reply_to(message, "Please use this command in a private conversation.")
+        return
+
+    with sqlite3.connect("advice.sql") as conn:
+        cursor = conn.cursor()
+
+        cursor.execute(
+            "DELETE FROM subscribers WHERE chat_id = ?",
+            (message.chat.id,)
+        )
+
+        unsubscribed = cursor.rowcount > 0
+
+    if unsubscribed:
+        bot.reply_to(message, "You have unsubscribed from daily advice.")
+    else:
+        bot.reply_to(message, "You are not currently subscribed.")
 
 
 @bot.message_handler(commands=['help'])
@@ -705,6 +742,147 @@ def handle_quiz_results_callback(call):
     show_quiz_results(
         call.message.chat.id,
         call.from_user.id
+    )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "subscription:add"
+)
+def handle_subscription_add(call):
+
+    chat_id = call.message.chat.id
+
+    with sqlite3.connect("advice.sql") as conn:
+
+        cursor = conn.execute(
+            """
+            INSERT OR IGNORE INTO subscribers (chat_id)
+            VALUES (?)
+            """,
+            (chat_id,)
+        )
+
+        subscribed = cursor.rowcount > 0
+
+    bot.answer_callback_query(
+        call.id,
+        "Subscription activated!"
+        if subscribed
+        else "Already subscribed."
+    )
+
+    if subscribed:
+        send_notifications(
+            bot,
+            chat_id,
+        NOTIFICATIONS['subscribe'],
+            "<b>Subscription activated!</b>\n\n"
+            "You will now receive daily cybersecurity advice."
+        )
+    else:
+        send_notifications(
+            bot,
+            chat_id,
+            "thumbs_up.jpg",
+            "<b>Already subscribed!</b>\n\n"
+            "You are already receiving daily cybersecurity advice."
+        )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "subscription:remove"
+)
+def handle_subscription_remove(call):
+
+    chat_id = call.message.chat.id
+
+    with sqlite3.connect("advice.sql") as conn:
+
+        cursor = conn.execute(
+            "DELETE FROM subscribers WHERE chat_id = ?",
+            (chat_id,)
+        )
+
+        unsubscribed = cursor.rowcount > 0
+
+    bot.answer_callback_query(
+        call.id,
+        "Unsubscribed!"
+        if unsubscribed
+        else "You were not subscribed."
+    )
+
+    if unsubscribed:
+        send_notifications(
+            bot,
+            chat_id,
+            NOTIFICATIONS['unsubscribe'],
+            "<b>Subscription cancelled.</b>\n\n"
+            "You will no longer receive daily advice."
+        )
+    else:
+        bot.send_message(
+            chat_id,
+            "You do not currently have an active subscription."
+        )
+
+
+@bot.message_handler(
+    func=lambda message: message.text in [
+        "🔐 Passwords",
+        "🧠 Quiz",
+        "🔔 Subscription",
+        "ℹ️ Information"
+    ]
+)
+def handle_main_keyboard(message):
+
+    menus = {
+        "🔐 Passwords": (
+            "🔐 <b>Password management</b>\n\n"
+            "Select an operation:",
+            create_password_menu
+        ),
+
+        "🧠 Quiz": (
+            "🧠 <b>Cybersecurity quiz</b>\n\n"
+            "Select an operation:",
+            create_quiz_menu
+        ),
+
+        "🔔 Subscription": (
+            "🔔 <b>Subscription management</b>\n\n"
+            "Select an operation:",
+            create_subscription_menu
+        ),
+
+        "ℹ️ Information": (
+            "ℹ️ <b>Information</b>\n\n"
+            "This bot provides cybersecurity tools, "
+            "quizzes, and daily advice.",
+            None
+        )
+    }
+
+    text, menu_function = menus[message.text]
+
+    if menu_function is None:
+        markup = types.InlineKeyboardMarkup()
+
+        markup.add(
+            types.InlineKeyboardButton(
+                "⬅️ Back",
+                callback_data="menu:main"
+            )
+        )
+    else:
+        markup = menu_function()
+
+    bot.send_message(
+        message.chat.id,
+        text,
+        reply_markup=markup,
+        parse_mode="HTML"
     )
 
 @bot.message_handler(func=lambda message: message.text == "Quiz")
@@ -884,11 +1062,6 @@ def handle_admin(message):
         parse_mode="HTML")
 
 
-@bot.callback_query_handler(
-    func=lambda call: call.data == "admin:add_question"
-)
-
-
 
 @bot.callback_query_handler(
     func=lambda call: call.data == "admin:cancel"
@@ -1000,6 +1173,207 @@ def admin_cancel(message):
         message.chat.id,
         "Administrative operation cancelled."
     )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data == "admin:add_question"
+)
+def admin_add_question(call):
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(
+            call.id,
+            "Access denied."
+        )
+        return
+
+    if call.message.chat.type != "private":
+        bot.answer_callback_query(
+            call.id,
+            "Use the administrator menu in a private chat."
+        )
+        return
+
+    bot.answer_callback_query(call.id)
+
+    msg = bot.send_message(
+        call.message.chat.id,
+        "Enter the quiz question:"
+    )
+
+    bot.register_next_step_handler(
+        msg,
+        admin_receive_question
+    )
+
+
+def admin_receive_question(message):
+
+    if not is_admin(message.from_user.id):
+        return
+
+    if message.chat.type != "private":
+        return
+
+    question = message.text.strip()
+
+    if not question or len(question) > 1000:
+        msg = bot.reply_to(
+            message,
+            "Invalid question. Enter a question of 1–1000 characters."
+        )
+        bot.register_next_step_handler(msg, admin_receive_question)
+        return
+
+    msg = bot.send_message(
+        message.chat.id,
+        "Enter the answer options, one per line (2–10 options):"
+    )
+
+    bot.register_next_step_handler(
+        msg,
+        admin_receive_answers,
+        question
+    )
+
+
+def admin_receive_answers(message, question):
+
+    if not is_admin(message.from_user.id):
+        return
+
+    answers = [
+        answer.strip()
+        for answer in message.text.splitlines()
+        if answer.strip()
+    ]
+
+    if len(answers) < 2 or len(answers) > 10:
+        msg = bot.reply_to(
+            message,
+            "You must provide between 2 and 10 answers."
+        )
+
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_answers,
+            question
+        )
+        return
+
+    if len(set(answers)) != len(answers):
+        msg = bot.reply_to(
+            message,
+            "Duplicate answers are not allowed. Try again."
+        )
+
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_answers,
+            question
+        )
+        return
+
+    msg = bot.send_message(
+        message.chat.id,
+        f"Enter the correct answer number (1–{len(answers)}):"
+    )
+
+    bot.register_next_step_handler(
+        msg,
+        admin_receive_correct_index,
+        question,
+        answers
+    )
+
+def admin_receive_correct_index(message, question, answers):
+
+    if not is_admin(message.from_user.id):
+        return
+
+    try:
+        correct_index = int(message.text.strip()) - 1
+
+        if not 0 <= correct_index < len(answers):
+            raise ValueError
+
+    except ValueError:
+        msg = bot.reply_to(
+            message,
+            "Invalid answer number. Try again."
+        )
+
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_correct_index,
+            question,
+            answers
+        )
+        return
+
+    msg = bot.send_message(
+        message.chat.id,
+        "Enter the number of points (1–100):"
+    )
+
+    bot.register_next_step_handler(
+        msg,
+        admin_receive_points,
+        question,
+        answers,
+        correct_index
+    )
+
+def admin_receive_points(
+    message,
+    question,
+    answers,
+    correct_index
+):
+
+    if not is_admin(message.from_user.id):
+        return
+
+    try:
+        points = int(message.text.strip())
+
+        if not 1 <= points <= 100:
+            raise ValueError
+
+        add_question(
+            question=question,
+            answers=answers,
+            correct_index=correct_index,
+            points=points
+        )
+
+    except ValueError:
+        msg = bot.reply_to(
+            message,
+            "Invalid point value. Enter an integer between 1 and 100."
+        )
+
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_points,
+            question,
+            answers,
+            correct_index
+        )
+        return
+
+    except sqlite3.Error as error:
+        print(f"Database error: {error}")
+        bot.reply_to(
+            message,
+            "Failed to save the question."
+        )
+        return
+
+    bot.send_message(
+        message.chat.id,
+        "✅ Question successfully added!"
+    )
+
 
 
 @bot.callback_query_handler(
@@ -1169,7 +1543,7 @@ def show_quiz_results(chat_id, user_id):
                    completed_at
             FROM quiz_results
             WHERE user_id = ?
-            ORDER BY completed_at DESC
+            ORDER BY completed_at ASC
             LIMIT 10
             """,
             (user_id,)
