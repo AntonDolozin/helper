@@ -23,10 +23,15 @@ def configure_commands():
         types.BotCommand("help", "Show available commands"),
         types.BotCommand("password", "Generate a password"),
         types.BotCommand("check", "Check password strength"),
-        types.BotCommand("quiz", "Start cybersecurity quiz"),
+        types.BotCommand(
+            "quiz",
+            "Start casual or professional cybersecurity quiz"
+        ),
         types.BotCommand("results", "Show quiz results"),
         types.BotCommand("advice", "Get cybersecurity advice"),
         types.BotCommand("subscribe", "Subscribe to daily advice"),
+        types.BotCommand("unsubscribe", "Unsubscribe from daily advice"),
+        types.BotCommand("menu", "Open the main menu"),
     ]
 
     bot.set_my_commands(
@@ -235,17 +240,115 @@ def initialize_quiz_database():
             );
         """)
 
+def migrate_quiz_database():
+    with get_connection() as conn:
 
-def add_question(question, answers, correct_index, points=1):
+        columns = {
+            row[1]
+            for row in conn.execute(
+                "PRAGMA table_info(questions)"
+            ).fetchall()
+        }
+
+        if "category" not in columns:
+            conn.execute("""
+                ALTER TABLE questions
+                ADD COLUMN category TEXT NOT NULL DEFAULT 'casual'
+            """)
+
+
+def populate_professional_questions():
+    professional_questions = [
+        (
+            "Network vulnerabilities include:",
+            ["Wireless and edge gaps", "Phishing", "Grooming"],
+            0,
+            2
+        ),
+        (
+            "What is black-box penetration testing?",
+            [
+                "Testing without prior knowledge of the target",
+                "Testing with full internal documentation"
+            ],
+            0,
+            1
+        ),
+        (
+            "Which of these is a type of injection?",
+            ["Shell injection", "ORM", "DNS resolution"],
+            0,
+            1
+        ),
+        (
+            "Which tool is appropriate for static malware analysis?",
+            ["MD5", "CFF Explorer"],
+            1,
+            1
+        )
+    ]
+
+    with get_connection() as conn:
+        for question, answers, correct_index, points in professional_questions:
+
+            exists = conn.execute(
+                """
+                SELECT 1 FROM questions
+                WHERE question = ? AND category = 'professional'
+                """,
+                (question,)
+            ).fetchone()
+
+            if not exists:
+                add_question(
+                    question,
+                    answers,
+                    correct_index,
+                    points,
+                    category="professional"
+                )
+
+
+def add_question(
+    question,
+    answers,
+    correct_index,
+    points=1,
+    category="casual"
+):
+    if category not in ("casual", "professional"):
+        raise ValueError("Invalid question category.")
+
     if not answers or not 0 <= correct_index < len(answers):
         raise ValueError("Invalid answer configuration.")
-    if points <1:
+
+    if not 1 <= points <= 100:
         raise ValueError("Invalid points configuration.")
+
     with get_connection() as conn:
-        cursor = conn.execute("INSERT INTO questions (question, points) VALUES (?, ?)", (question, points))
+
+        cursor = conn.execute(
+            """
+            INSERT INTO questions (question, points, category)
+            VALUES (?, ?, ?)
+            """,
+            (question, points, category)
+        )
+
         question_id = cursor.lastrowid
+
         for index, answer in enumerate(answers):
-            conn.execute("""INSERT INTO options (question_id, option_text, is_correct) VALUES (?, ?, ?)""", (question_id, answer, int(index ==correct_index)))
+
+            conn.execute(
+                """
+                INSERT INTO options
+                (question_id, option_text, is_correct)
+                VALUES (?, ?, ?)
+                """,
+                (question_id, answer, int(index == correct_index))
+            )
+
+
 def populate_quiz_database():
     with get_connection() as conn:
         existing = conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
@@ -296,6 +399,9 @@ def populate_quiz_database():
             ],
             correct_index=1, points=1
         )
+
+
+
 
 
 def initialize_advice_database():
@@ -387,6 +493,12 @@ WHERE id = ?
         f"Result: {percentage}%\n\n"
         f"Thank you for participating!"
     )
+    bot.send_message(chat_id=chat_id, text=f"🏁Quiz completed!\n\n"
+        f"{title}\n\n"
+        f"Correct answers: {correct_answers}/{total_questions}\n"
+        f"Points: {score}/{max_score}\n"
+        f"Result: {percentage}%\n\n"
+        f"Thank you for participating!")
 
 
 
@@ -610,7 +722,8 @@ def handle_quiz_answer(call):
 
 
 
-def start_quiz(message, user_id =None):
+def start_quiz(message, user_id=None, category="casual"):
+
     if message.chat.type != "private":
         bot.reply_to(
             message,
@@ -618,17 +731,32 @@ def start_quiz(message, user_id =None):
         )
         return
 
+    if category not in ("casual", "professional"):
+        bot.reply_to(message, "Invalid quiz category.")
+        return
+
     if user_id is None:
         user_id = message.from_user.id
+
     chat_id = message.chat.id
 
     with get_connection() as conn:
+
         questions = conn.execute(
-            "SELECT id FROM questions ORDER BY RANDOM()"
+            """
+            SELECT id
+            FROM questions
+            WHERE category = ?
+            ORDER BY RANDOM()
+            """,
+            (category,)
         ).fetchall()
 
         if not questions:
-            bot.reply_to(message, "No quiz questions available.")
+            bot.reply_to(
+                message,
+                f"No questions available in the {category} category."
+            )
             return
 
         cursor = conn.execute(
@@ -653,15 +781,20 @@ def start_quiz(message, user_id =None):
             ]
         )
 
+    category_name = (
+        "Professional cybersecurity"
+        if category == "professional"
+        else "General cybersecurity"
+    )
+
     send_notifications(
         bot,
         chat_id,
-    NOTIFICATIONS['quiz_start'],
-        f"🧠 <b>Cybersecurity quiz</b>\n\n"
+        NOTIFICATIONS['quiz_start'],
+        f"🧠 <b>{category_name} quiz</b>\n\n"
         f"You have {len(questions)} questions.\n"
         f"Select the correct answer for each question."
     )
-
 
     send_question(session_id)
 
@@ -684,7 +817,7 @@ def handle_start(message):
             (message.chat.id,)
         )
 
-    welcome_message = f'Hello {message.from_user.first_name}! I am a cybersecurity bot. You may select an action.'
+    welcome_message = f'Hello {message.from_user.first_name}! I am a cybersecurity bot. I can generate random passwords, evaluate your words, give you advice on cybersecurity and present you a quiz. You can get started with /help to know more.'
     send_notifications(bot, message.chat.id, NOTIFICATIONS['welcome'], "Welcome!")
     bot.send_message(message.chat.id, welcome_message, reply_markup=create_main_keyboard())
 
@@ -714,14 +847,47 @@ def handle_unsubscribe(message):
 
 @bot.message_handler(commands=['help'])
 def handle_help(message):
-    help_message = f'/start - Start the bot\n /password - Generate a password\n /help - Show help.'
+    help_message = f' /start - Start the bot.\n /password - Generate a password.\n /help - Show help. /subscribe - Subscribe for daily advice (at 12 PM).\n /unsubcribe - Unsubscribe from daily advice.\n /quiz - Begin a quiz (casual).\n /quiz professional - Begin a quiz (professional).\n /advice - Get a random cybersecurity advice.\n /results - See your history of quiz results.\n /menu - Open the main menu.\n /check - Check the strength of a passwrod.'
     bot.send_message(message.chat.id, help_message)
 
 
 
-@bot.message_handler(commands =['quiz'])
+@bot.message_handler(commands=['quiz'])
 def handle_quiz(message):
-    start_quiz(message)
+
+    arguments = message.text.split()
+
+    if len(arguments) == 1:
+        category = "casual"
+
+    elif len(arguments) == 2:
+
+        category = arguments[1].lower()
+
+        if category not in ("casual", "professional"):
+            bot.reply_to(
+                message,
+                "Invalid category.\n\n"
+                "Available categories:\n"
+                "/quiz casual\n"
+                "/quiz professional"
+            )
+            return
+
+    else:
+        bot.reply_to(
+            message,
+            "Usage:\n"
+            "/quiz\n"
+            "/quiz casual\n"
+            "/quiz professional"
+        )
+        return
+
+    start_quiz(
+        message,
+        category=category
+    )
 
 
 
@@ -1179,6 +1345,7 @@ def admin_cancel(message):
     func=lambda call: call.data == "admin:add_question"
 )
 def admin_add_question(call):
+
     if not is_admin(call.from_user.id):
         bot.answer_callback_query(
             call.id,
@@ -1193,20 +1360,65 @@ def admin_add_question(call):
         )
         return
 
+    markup = types.InlineKeyboardMarkup()
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "Casual",
+            callback_data="admin:question_category:casual"
+        )
+    )
+
+    markup.add(
+        types.InlineKeyboardButton(
+            "Professional",
+            callback_data="admin:question_category:professional"
+        )
+    )
+
+    bot.answer_callback_query(call.id)
+
+    bot.send_message(
+        call.message.chat.id,
+        "Select the category of the new question:",
+        reply_markup=markup
+    )
+
+
+@bot.callback_query_handler(
+    func=lambda call: call.data.startswith(
+        "admin:question_category:"
+    )
+)
+def admin_select_question_category(call):
+
+    if not is_admin(call.from_user.id):
+        bot.answer_callback_query(call.id, "Access denied.")
+        return
+
+    category = call.data.split(":")[-1]
+
+    if category not in ("casual", "professional"):
+        bot.answer_callback_query(call.id, "Invalid category.")
+        return
+
     bot.answer_callback_query(call.id)
 
     msg = bot.send_message(
         call.message.chat.id,
+        f"Selected category: {category}\n\n"
         "Enter the quiz question:"
     )
 
     bot.register_next_step_handler(
         msg,
-        admin_receive_question
+        admin_receive_question,
+        category
     )
 
 
-def admin_receive_question(message):
+
+def admin_receive_question(message, category):
 
     if not is_admin(message.from_user.id):
         return
@@ -1214,14 +1426,24 @@ def admin_receive_question(message):
     if message.chat.type != "private":
         return
 
+    if message.text.strip() == "/cancel":
+        admin_cancel(message)
+        return
+
     question = message.text.strip()
 
     if not question or len(question) > 1000:
+
         msg = bot.reply_to(
             message,
-            "Invalid question. Enter a question of 1–1000 characters."
+            "Invalid question. Enter 1–1000 characters."
         )
-        bot.register_next_step_handler(msg, admin_receive_question)
+
+        bot.register_next_step_handler(
+            msg,
+            admin_receive_question,
+            category
+        )
         return
 
     msg = bot.send_message(
@@ -1232,11 +1454,12 @@ def admin_receive_question(message):
     bot.register_next_step_handler(
         msg,
         admin_receive_answers,
-        question
+        question,
+        category
     )
 
 
-def admin_receive_answers(message, question):
+def admin_receive_answers(message, question, category):
 
     if not is_admin(message.from_user.id):
         return
@@ -1256,7 +1479,7 @@ def admin_receive_answers(message, question):
         bot.register_next_step_handler(
             msg,
             admin_receive_answers,
-            question
+            question, category
         )
         return
 
@@ -1269,7 +1492,7 @@ def admin_receive_answers(message, question):
         bot.register_next_step_handler(
             msg,
             admin_receive_answers,
-            question
+            question, category
         )
         return
 
@@ -1282,10 +1505,10 @@ def admin_receive_answers(message, question):
         msg,
         admin_receive_correct_index,
         question,
-        answers
+        answers, category
     )
 
-def admin_receive_correct_index(message, question, answers):
+def admin_receive_correct_index(message, question, answers, category):
 
     if not is_admin(message.from_user.id):
         return
@@ -1306,7 +1529,7 @@ def admin_receive_correct_index(message, question, answers):
             msg,
             admin_receive_correct_index,
             question,
-            answers
+            answers, category
         )
         return
 
@@ -1320,14 +1543,14 @@ def admin_receive_correct_index(message, question, answers):
         admin_receive_points,
         question,
         answers,
-        correct_index
+        correct_index, category
     )
 
 def admin_receive_points(
     message,
     question,
     answers,
-    correct_index
+    correct_index, category
 ):
 
     if not is_admin(message.from_user.id):
@@ -1343,7 +1566,7 @@ def admin_receive_points(
             question=question,
             answers=answers,
             correct_index=correct_index,
-            points=points
+            points=points, category= category
         )
 
     except ValueError:
@@ -1357,7 +1580,7 @@ def admin_receive_points(
             admin_receive_points,
             question,
             answers,
-            correct_index
+            correct_index, category
         )
         return
 
@@ -1487,15 +1710,25 @@ def handle_check_password_callback(call):
 
 
 @bot.callback_query_handler(
-    func=lambda call: call.data == "quiz:start"
+    func=lambda call: call.data.startswith("quiz:start:")
 )
 def handle_quiz_start_callback(call):
+
+    category = call.data.split(":")[-1]
+
+    if category not in ("casual", "professional"):
+        bot.answer_callback_query(
+            call.id,
+            "Invalid category."
+        )
+        return
 
     bot.answer_callback_query(call.id)
 
     start_quiz(
         call.message,
-        user_id=call.from_user.id
+        user_id=call.from_user.id,
+        category=category
     )
 
 
@@ -1544,7 +1777,6 @@ def show_quiz_results(chat_id, user_id):
             FROM quiz_results
             WHERE user_id = ?
             ORDER BY completed_at ASC
-            LIMIT 10
             """,
             (user_id,)
         ).fetchall()
@@ -1598,7 +1830,9 @@ scheduler = BackgroundScheduler(timezone ="Europe/Kyiv")
 initialize_subscribers_database()
 initialize_advice_database()
 initialize_quiz_database()
+migrate_quiz_database()
 populate_quiz_database()
+populate_professional_questions()
 scheduler.add_job(send_daily_advice, trigger ="cron", hour = 12, minute = 0, replace_existing=True)
 populate_advice_database()
 scheduler.start()

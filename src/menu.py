@@ -31,19 +31,28 @@ def create_password_menu():
 def create_quiz_menu():
     markup = types.InlineKeyboardMarkup()
 
+    markup = types.InlineKeyboardMarkup()
+
     markup.add(
         types.InlineKeyboardButton(
-            "Start quiz",
-            callback_data="quiz:start"
+            "🟢 Casual quiz",
+            callback_data="quiz:start:casual"
         )
     )
 
     markup.add(
         types.InlineKeyboardButton(
-            "My results",
+            "🔴 Professional quiz",
+            callback_data="quiz:start:professional"
+        )
+    )
+    markup.add(
+        types.InlineKeyboardButton(
+            "📊 Quiz results",
             callback_data="quiz:results"
         )
     )
+
 
     markup.add(
         types.InlineKeyboardButton(
